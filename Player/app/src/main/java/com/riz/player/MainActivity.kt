@@ -28,19 +28,22 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.util.concurrent.Executors
 
-private data class Video(val name: String, val duration: String, val uri: Uri)
+private data class Video(val name: String, val duration: String, val uri: Uri, val folder: String)
 
 class MainActivity : AppCompatActivity() {
+    private val allVideos = mutableListOf<Video>()
     private val videos = mutableListOf<Video>()
     private val cache = LruCache<Uri, Bitmap>(60)
     private val pool = Executors.newFixedThreadPool(3)
     private lateinit var list: ListView
+    private lateinit var folderBtn: TextView
 
     private val requestPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) loadVideos() else Toast.makeText(this, "Izin video ditolak", Toast.LENGTH_LONG).show()
@@ -63,15 +66,34 @@ class MainActivity : AppCompatActivity() {
 
         val title = TextView(this).apply {
             text = "Videos"
-            textSize = 28f
+            textSize = 26f
             setTextColor(Color.WHITE)
             setShadowLayer(12f, 0f, 4f, 0x99000000.toInt())
-            setPadding(56, 48, 56, 24)
         }
+
+        folderBtn = TextView(this).apply {
+            text = "📁 Semua ▾"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(32, 16, 32, 16)
+            apply3DGlass(32f, 12f)
+            setOnClickListener { showFolderMenu() }
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(52, 40, 52, 20)
+            addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(folderBtn, LinearLayout.LayoutParams(-2, -2))
+        }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = appBackground()
-            addView(title)
+            addView(header)
             addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         setContentView(root)
@@ -88,12 +110,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadVideos() {
-        videos.clear()
+        allVideos.clear()
         val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val columns = arrayOf(
             MediaStore.Video.Media._ID,
             MediaStore.Video.Media.DISPLAY_NAME,
-            MediaStore.Video.Media.DURATION
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME
         )
         contentResolver.query(collection, columns, null, null, "${MediaStore.Video.Media.DATE_ADDED} DESC")?.use {
             while (it.moveToNext()) {
@@ -101,9 +124,20 @@ class MainActivity : AppCompatActivity() {
                 val duration =
                     if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds % 3600 / 60, seconds % 60)
                     else "%d:%02d".format(seconds / 60, seconds % 60)
-                videos += Video(it.getString(1), duration, ContentUris.withAppendedId(collection, it.getLong(0)))
+                val folder = it.getString(3)?.takeIf { f -> f.isNotBlank() } ?: "Internal"
+                allVideos += Video(
+                    it.getString(1) ?: "Video",
+                    duration,
+                    ContentUris.withAppendedId(collection, it.getLong(0)),
+                    folder
+                )
             }
         }
+        setupAdapter()
+        filterVideos(null)
+    }
+
+    private fun setupAdapter() {
         list.adapter = object : ArrayAdapter<Video>(this, 0, videos) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val row = convertView as? LinearLayout ?: buildRow()
@@ -123,6 +157,34 @@ class MainActivity : AppCompatActivity() {
                 return row
             }
         }
+    }
+
+    private fun filterVideos(folder: String?) {
+        videos.clear()
+        if (folder == null) {
+            videos.addAll(allVideos)
+            folderBtn.text = "📁 Semua ▾"
+        } else {
+            videos.addAll(allVideos.filter { it.folder == folder })
+            folderBtn.text = "📁 $folder ▾"
+        }
+        (list.adapter as? ArrayAdapter<*>)?.notifyDataSetChanged()
+    }
+
+    private fun showFolderMenu() {
+        if (allVideos.isEmpty()) return
+        val folders = allVideos.groupingBy { it.folder }.eachCount().toList().sortedBy { it.first.lowercase() }
+        val popup = PopupMenu(this, folderBtn, Gravity.END)
+        popup.menu.add(0, 0, 0, "Semua Folder (${allVideos.size})")
+        folders.forEachIndexed { i, (name, count) ->
+            popup.menu.add(0, i + 1, 0, "$name ($count)")
+        }
+        popup.setOnMenuItemClickListener { item ->
+            val selected = if (item.itemId == 0) null else folders[item.itemId - 1].first
+            filterVideos(selected)
+            true
+        }
+        popup.show()
     }
 
     private fun buildRow() = LinearLayout(this).apply {
