@@ -8,7 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          unzip -q Player-AGP8.zip
+          unzip -q -o Player-AGP8.zip
           sed -i '/buildToolsVersion/d' Player/app/build.gradle.kts
       - uses: actions/setup-java@v4
         with:
