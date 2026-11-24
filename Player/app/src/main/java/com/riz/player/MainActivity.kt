@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -61,7 +62,11 @@ class MainActivity : AppCompatActivity() {
             setPadding(40, 16, 40, 48)
         }
         list.setOnItemClickListener { _, _, index, _ ->
-            startActivity(Intent(this, PlayerActivity::class.java).setData(videos[index].uri))
+            startActivity(
+                Intent(this, PlayerActivity::class.java)
+                    .setData(videos[index].uri)
+                    .putExtra("title", videos[index].name)
+            )
         }
 
         val title = TextView(this).apply {
@@ -149,8 +154,18 @@ class MainActivity : AppCompatActivity() {
                 thumb.tag = video.uri
                 thumb.setImageBitmap(cache[video.uri])
                 if (cache[video.uri] == null) pool.execute {
-                    val bitmap = runCatching { contentResolver.loadThumbnail(video.uri, Size(320, 192), null) }
-                        .getOrNull() ?: return@execute
+                    val bitmap = runCatching {
+                        if (Build.VERSION.SDK_INT >= 29) contentResolver.loadThumbnail(video.uri, Size(320, 192), null)
+                        else null
+                    }.getOrNull() ?: runCatching {
+                        MediaMetadataRetriever().apply {
+                            setDataSource(this@MainActivity, video.uri)
+                        }.let { r ->
+                            val f = r.getFrameAtTime(1_000_000)
+                            r.release()
+                            f
+                        }
+                    }.getOrNull() ?: return@execute
                     cache.put(video.uri, bitmap)
                     thumb.post { if (thumb.tag == video.uri) thumb.setImageBitmap(bitmap) }
                 }
