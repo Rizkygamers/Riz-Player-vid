@@ -21,7 +21,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.PlayerView
@@ -46,11 +49,29 @@ class PlayerActivity : AppCompatActivity() {
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(this, extractorsFactory)
 
-        player = ExoPlayer.Builder(this)
+        val codecSelector = MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
+            val decoders = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecure, requiresTunneling).toMutableList()
+            val swDecoders = MediaCodecUtil.getDecoderInfos(mimeType, false, false)
+                .filter { it.name.startsWith("c2.android.") || it.name.startsWith("OMX.google.") }
+            for (sw in swDecoders) {
+                if (decoders.none { it.name == sw.name }) {
+                    decoders.add(sw)
+                }
+            }
+            decoders
+        }
+
+        val renderersFactory = DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setMediaCodecSelector(codecSelector)
+
+        player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+
         val view = PlayerView(this).also { it.player = player }
         val hud = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -162,7 +183,8 @@ class PlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                Toast.makeText(this@PlayerActivity, "Gagal putar format video: ${error.message}", Toast.LENGTH_LONG).show()
+                val cause = error.cause?.message ?: error.message
+                Toast.makeText(this@PlayerActivity, "Codec error: $cause", Toast.LENGTH_LONG).show()
             }
         })
 
